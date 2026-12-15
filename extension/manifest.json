@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Mospolytech Answers",
+  "version": "1.0.0",
+  "description": "Подсказки и автозаполнение тестов Moodle МосПолитеха по встроенной базе ответов (без ИИ-модели).",
+  "permissions": ["clipboardWrite"],
+  "host_permissions": ["https://online.mospolytech.ru/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://online.mospolytech.ru/mod/quiz/*"],
+      "js": ["data.js", "content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Mospolytech Answers"
+  }
+}
