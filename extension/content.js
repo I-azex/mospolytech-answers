@@ -214,7 +214,7 @@
       html += '<div class="mosp-q">Вопрос ' + (i + 1) + ': ' + escapeHtml(qt.slice(0, 220)) + '</div>';
       if (m) {
         html += '<div class="mosp-a">' + escapeHtml(m.item.a || '—') + '</div>';
-        html += '<div class="mosp-meta">' + escapeHtml(m.quiz.id + ' · ' + m.quiz.name + ' · совпадение ' + Math.round(m.score * 100) + '%)</div>';
+        html += '<div class="mosp-meta">' + escapeHtml(m.quiz.id + ' · ' + m.quiz.name + ' · совпадение ' + Math.round(m.score * 100) + '%)') + '</div>';
         html += '<div class="mosp-actions"><button class="mosp-primary" data-fill="' + i + '">Заполнить</button><button data-copy="' + i + '">Копировать</button></div>';
       } else {
         html += '<div class="mosp-none" style="padding:0">Ответ в базе не найден</div>';
