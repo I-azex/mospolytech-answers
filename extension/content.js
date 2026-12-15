@@ -185,7 +185,67 @@
     return false;
   }
 
+  const AUTO_KEY = 'mosp_auto';
+  function isAuto() { try { return sessionStorage.getItem(AUTO_KEY) === '1'; } catch (e) { return false; } }
+  function setAuto(v) { try { if (v) sessionStorage.setItem(AUTO_KEY, '1'); else sessionStorage.removeItem(AUTO_KEY); } catch (e) {} }
+  function nextButton() {
+    return document.querySelector('input[name="next"]') ||
+      Array.from(document.querySelectorAll('input[type=submit],button')).find(function (b) {
+        return /Закончить попытку|Далее|Next|Следующая/i.test((b.value || b.textContent || ''));
+      });
+  }
+  function fillPage() {
+    const ques = Array.from(document.querySelectorAll('.que'));
+    let filled = 0, missed = 0;
+    ques.forEach(function (q) {
+      const m = bestMatch(qText(q));
+      if (m) { if (fillQuestion(q, m.item.a)) filled++; } else missed++;
+    });
+    return { filled: filled, missed: missed, total: ques.length };
+  }
+  function runAuto() {
+    const path = location.pathname;
+    if (path.indexOf('attempt.php') !== -1) {
+      const res = fillPage();
+      try { sessionStorage.setItem('mosp_last', JSON.stringify(res)); } catch (e) {}
+      setTimeout(function () { const b = nextButton(); if (b) b.click(); }, 800);
+    } else if (path.indexOf('summary.php') !== -1) {
+      setTimeout(function () {
+        const b = Array.from(document.querySelectorAll('button,input[type=submit]')).find(function (x) {
+          return /Отправить всё и завершить тест/.test(x.textContent || x.value || '');
+        });
+        if (b) b.click();
+        setTimeout(function () {
+          const mod = document.querySelector('.modal.show') || document.querySelector('.modal');
+          if (mod) {
+            const ok = Array.from(mod.querySelectorAll('button')).find(function (x) {
+              return /Отправить всё и завершить тест/.test(x.textContent || '');
+            });
+            if (ok) ok.click();
+          }
+          setAuto(false);
+        }, 900);
+      }, 600);
+    } else {
+      setAuto(false);
+    }
+  }
   function refresh() { /* no-op */ }
+
+  // Автопрохождение: продолжается между страницами теста через sessionStorage
+  (function initAuto() {
+    const path = location.pathname;
+    if (/review\.php|view\.php/.test(path)) { setAuto(false); return; }
+    if (isAuto()) {
+      setTimeout(function () {
+        try {
+          const fabEl = document.getElementById('mosp-ans-fab');
+          if (fabEl) fabEl.textContent = 'Ответы ● авто';
+        } catch (e) {}
+        runAuto();
+      }, 800);
+    }
+  })();
 
   const fab = document.createElement('button');
   fab.id = 'mosp-ans-fab';
@@ -204,7 +264,10 @@
       bindHead();
       return;
     }
-    let html = '<div class="mosp-head"><b>Mospolytech Answers</b><button data-fillall>Заполнить всё</button><button data-close>✕</button></div>';
+    const isAttempt = location.pathname.indexOf('attempt.php') !== -1;
+    let html = '<div class="mosp-head"><b>Mospolytech Answers</b>' +
+      (isAttempt ? '<button data-auto>' + (isAuto() ? 'Авто: вкл' : 'Автопрохождение') + '</button>' : '') +
+      '<button data-fillall>Заполнить всё</button><button data-close>✕</button></div>';
     const matches = [];
     ques.forEach(function (que, i) {
       const qt = qText(que);
@@ -232,6 +295,14 @@
   function bindHead(matches, ques) {
     const close = panel.querySelector('[data-close]');
     if (close) close.addEventListener('click', function () { panel.classList.remove('open'); });
+    const autoBtn = panel.querySelector('[data-auto]');
+    if (autoBtn) autoBtn.addEventListener('click', function () {
+      if (isAuto()) { setAuto(false); fab.textContent = 'Ответы'; render(); return; }
+      setAuto(true);
+      fab.textContent = 'Ответы ● авто';
+      render();
+      runAuto();
+    });
     const fillAll = panel.querySelector('[data-fillall]');
     if (fillAll) fillAll.addEventListener('click', function () {
       (matches || []).forEach(function (m, i) {
