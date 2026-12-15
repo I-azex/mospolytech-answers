@@ -34,6 +34,31 @@
     return bs >= 0.62 ? best : null;
   }
 
+  const ORG_ALIASES = { '405201': 'ORG-30', '429817': 'ORG-20' };
+  function currentQuiz() {
+    try {
+      const cmid = new URL(location.href).searchParams.get('cmid');
+      if (!cmid) return null;
+      const id = ORG_ALIASES[cmid] || cmid;
+      return DB.find(function (q) { return String(q.id) === String(id); }) || null;
+    } catch (e) { return null; }
+  }
+  function matchForQuestion(qtext, quiz) {
+    if (quiz && quiz.items && quiz.items.length === 1 && quiz.items[0].a) {
+      return { quiz: quiz, item: quiz.items[0], score: 1 };
+    }
+    if (quiz && quiz.items && quiz.items.length) {
+      let best = null, bs = 0;
+      for (const it of quiz.items) {
+        if (!it.a) continue;
+        const s = score(qtext, it);
+        if (s > bs) { bs = s; best = { quiz: quiz, item: it, score: s }; }
+      }
+      if (bs >= 0.45) return best;
+    }
+    return bestMatch(qtext);
+  }
+
   function qType(que) {
     const m = (que.className || '').match(/que\s+(\w+)/);
     return m ? m[1] : '';
@@ -196,9 +221,10 @@
   }
   function fillPage() {
     const ques = Array.from(document.querySelectorAll('.que'));
+    const quiz = currentQuiz();
     let filled = 0, missed = 0;
     ques.forEach(function (q) {
-      const m = bestMatch(qText(q));
+      const m = matchForQuestion(qText(q), quiz);
       if (m) { if (fillQuestion(q, m.item.a)) filled++; } else missed++;
     });
     return { filled: filled, missed: missed, total: ques.length };
@@ -265,13 +291,16 @@
       return;
     }
     const isAttempt = location.pathname.indexOf('attempt.php') !== -1;
+    const quiz = currentQuiz();
     let html = '<div class="mosp-head"><b>Mospolytech Answers</b>' +
       (isAttempt ? '<button data-auto>' + (isAuto() ? 'Авто: вкл' : 'Автопрохождение') + '</button>' : '') +
       '<button data-fillall>Заполнить всё</button><button data-close>✕</button></div>';
+    if (quiz) html += '<div class="mosp-card"><div class="mosp-meta">Тест по ID: ' + escapeHtml(quiz.id) + ' · ' + escapeHtml(quiz.name) + ' · записей: ' + quiz.items.length + '</div></div>';
+    else html += '<div class="mosp-card"><div class="mosp-meta">ID теста в URL не найден в базе — подбор по тексту вопроса</div></div>';
     const matches = [];
     ques.forEach(function (que, i) {
       const qt = qText(que);
-      const m = bestMatch(qt);
+      const m = matchForQuestion(qt, quiz);
       matches.push(m);
       html += '<div class="mosp-card" data-i="' + i + '">';
       html += '<div class="mosp-q">Вопрос ' + (i + 1) + ': ' + escapeHtml(qt.slice(0, 220)) + '</div>';
