@@ -9,18 +9,20 @@
     return (s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/gi, ' ').replace(/\s+/g, ' ').trim();
   }
   function tokens(s) {
-    return norm(s).split(' ').filter(function (w) { return w.length > 1; });
+    return norm(s).split(' ').filter(Boolean);
   }
   function score(q, item) {
     const a = norm(q), b = norm(item.q);
     if (!a || !b) return 0;
-    if (a === b) return 1;
-    if (a.indexOf(b) !== -1 || b.indexOf(a) !== -1) return 0.97;
+    if (a === b) return 10;
+    if (Math.min(a.length, b.length) >= 4 && (a.indexOf(b) !== -1 || b.indexOf(a) !== -1)) {
+      const sh = Math.min(a.length, b.length), lg = Math.max(a.length, b.length);
+      return 5 + sh / Math.max(lg, 1);
+    }
     const ta = new Set(tokens(q)), tb = new Set(tokens(item.q));
     let inter = 0;
     tb.forEach(function (t) { if (ta.has(t)) inter++; });
-    const denom = Math.max(Math.min(ta.size, tb.size), 1);
-    return inter / denom;
+    return (2 * inter) / Math.max(ta.size + tb.size, 1);
   }
   function bestMatch(qtext) {
     let best = null, bs = 0;
@@ -89,17 +91,47 @@
     }
 
     if (type === 'multichoice' || type === 'truefalse') {
-      const inputs = Array.from(que.querySelectorAll('input[type=radio],input[type=checkbox]'));
-      let any = false;
-      inputs.forEach(function (inp) {
-        const lab = document.getElementById(inp.id + '_label') || inp.closest('label');
-        const lt = norm(lab ? lab.innerText : inp.value);
-        const hit = parts.some(function (p) { const pn = norm(p); return pn && (lt === pn || lt.indexOf(pn) !== -1 || pn.indexOf(lt) !== -1); });
-        if (type === 'multichoice' && inp.type === 'checkbox') {
-          if (inp.checked !== hit) { inp.click(); any = true; }
-        } else if (hit && !inp.checked) { inp.click(); any = true; }
+      const inputs = Array.from(que.querySelectorAll('input[type=radio],input[type=checkbox]'))
+        .filter(function (inp) { return !/flagged/.test(inp.name || ''); });
+      function labelFor(inp) {
+        const el = document.getElementById(inp.id + '_label');
+        if (el) return (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        const lab = que.querySelector('label[for="' + inp.id + '"]') || inp.closest('label');
+        if (lab) return (lab.innerText || lab.textContent || '').replace(/\s+/g, ' ').trim();
+        const p = inp.closest('.r0,.r1');
+        if (p) { const f = p.querySelector('.flex-fill,.ml-1'); return ((f || p).textContent || '').replace(/\s+/g, ' ').trim(); }
+        return String(inp.value || '');
+      }
+      const opts = inputs.map(function (inp) {
+        const t = labelFor(inp);
+        return { inp: inp, t: t, k: norm(t) || t.toLowerCase() };
       });
-      return any || true;
+      const chosen = new Set();
+      parts.forEach(function (part) {
+        const pk = norm(part) || String(part).toLowerCase();
+        let idx = opts.findIndex(function (o) { return o.k === pk; });
+        if (idx < 0) {
+          let bs = 0, best = -1;
+          opts.forEach(function (o, i) {
+            if (!o.k) return;
+            let s = 0;
+            if (o.k.indexOf(pk) !== -1 || pk.indexOf(o.k) !== -1) {
+              s = 0.5 + 0.4 * Math.min(o.k.length, pk.length) / Math.max(o.k.length, pk.length);
+            } else {
+              const sc = score(part, { q: o.t });
+              if (sc > 0.6) s = sc;
+            }
+            if (s > bs) { bs = s; best = i; }
+          });
+          if (best >= 0 && bs >= 0.6) idx = best;
+        }
+        if (idx >= 0) chosen.add(opts[idx].inp);
+      });
+      inputs.forEach(function (inp) {
+        const want = chosen.has(inp);
+        if (inp.checked !== want) inp.click();
+      });
+      return chosen.size > 0;
     }
 
     if (type === 'gapselect') {
@@ -119,28 +151,38 @@
     }
 
     if (type === 'match' || type === 'ddmatch') {
-      const trs = Array.from(que.querySelectorAll('tr'));
+      function clean(s) { return String(s || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim(); }
+      function imgBase(el) {
+        const img = el && el.tagName === 'IMG' ? el : (el ? el.querySelector('img') : null);
+        if (!img) return '';
+        const m = (img.getAttribute('src') || '').match(/([^\/?#]+)(?:[?#].*)?$/);
+        let fn = m ? m[1] : '';
+        try { fn = decodeURIComponent(fn); } catch (e) {}
+        return clean(fn.replace(/\.[a-z0-9]+$/i, ''));
+      }
+      function optKey(o) {
+        let tx = clean(o.textContent);
+        if (!tx) tx = imgBase(o);
+        return tx;
+      }
+      const parsed = parts.map(function (p) {
+        const m = p.match(/^(.+?)\s*->\s*(.+)$/);
+        return m ? { l: clean(m[1]).toLowerCase(), r: clean(m[2]).toLowerCase() } : null;
+      }).filter(Boolean);
       let any = false;
-      trs.forEach(function (tr) {
+      Array.from(que.querySelectorAll('tr')).forEach(function (tr) {
         const leftCell = tr.querySelector('td.text');
         if (!leftCell) return;
         const sel = tr.querySelector('select');
         if (!sel) return;
-        let left = norm(leftCell.innerText);
-        const img = leftCell.querySelector('img');
-        if (!left && img) left = norm((img.src.match(/([^\/]+)$/) || [])[1] || '');
-        const part = parts.find(function (p) {
-          const m = p.match(/^(.+?)\s*->\s*(.+)$/);
-          if (!m) return false;
-          const l = norm(m[1]);
-          return l === left || (left && l.indexOf(left) !== -1) || (l && left.indexOf(l) !== -1);
-        });
+        const left = (clean(leftCell.textContent) || imgBase(leftCell)).toLowerCase();
+        let part = parsed.find(function (x) { return x.l === left; });
+        if (!part && left.length > 1) part = parsed.find(function (x) { return x.l.indexOf(left) !== -1 || left.indexOf(x.l) !== -1; });
         if (!part) return;
-        const m = part.match(/^(.+?)\s*->\s*(.+)$/);
-        const want = norm(m[2]);
-        const opt = Array.from(sel.options).find(function (o) { return norm(o.textContent) === want; }) ||
-          Array.from(sel.options).find(function (o) { return norm(o.textContent).indexOf(want) !== -1; });
-        if (opt) { sel.value = opt.value; fire(sel, 'change'); any = true; }
+        const opts = Array.from(sel.options).map(function (o) { return { o: o, k: optKey(o).toLowerCase() }; }).filter(function (x) { return x.k; });
+        let hit = opts.find(function (x) { return x.k === part.r; });
+        if (!hit && part.r.length > 1) hit = opts.find(function (x) { return x.k.indexOf(part.r) !== -1 || part.r.indexOf(x.k) !== -1; });
+        if (hit) { sel.value = hit.o.value; fire(sel, 'change'); any = true; }
       });
       return any;
     }
@@ -178,17 +220,55 @@
     }
 
     if (type === 'ddimageortext') {
+      function dragKey(c) {
+        let tx = (c.textContent || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!tx) {
+          const img = c.tagName === 'IMG' ? c : c.querySelector('img');
+          if (img) {
+            const m = (img.getAttribute('src') || '').match(/([^\/?#]+)(?:[?#].*)?$/);
+            let fn = m ? m[1] : '';
+            try { fn = decodeURIComponent(fn); } catch (e) {}
+            tx = fn.replace(/\.[a-z0-9]+$/i, '').replace(/\s+/g, ' ').trim();
+          }
+        }
+        return tx;
+      }
+      const choices = {};
+      Array.from(que.querySelectorAll('.draghome')).forEach(function (c) {
+        if (/dragplaceholder/.test(c.className)) return;
+        const cm = c.className.match(/choice(\d+)/);
+        if (cm) choices[cm[1]] = dragKey(c);
+      });
       let any = false;
       parts.forEach(function (p) {
-        const m = p.match(/^p(\d+)\s*=\s*(.+)$/i);
+        const m = p.match(/^p(\d+)\s*=\s*(#?)(.+)$/i);
         if (!m) return;
-        const pn = m[1], want = norm(m[2]);
+        const pn = m[1], raw = m[2] === '#' ? m[3] : m[3];
         let num = null;
-        Array.from(que.querySelectorAll('.draghome')).forEach(function (c) {
-          if (num || /dragplaceholder/.test(c.className)) return;
-          const cm = c.className.match(/choice(\d+)/);
-          if (cm && norm(c.innerText) === want) num = cm[1];
-        });
+        if (m[2] === '#' && /^\d+$/.test(raw)) {
+          num = raw;
+        } else {
+          const want = norm(raw);
+          Object.keys(choices).some(function (k) {
+            if (norm(choices[k]) === want) { num = k; return true; }
+            return false;
+          });
+          if (!num) {
+            let bs = 0, best = null;
+            Object.keys(choices).forEach(function (k) {
+              const kn = norm(choices[k]);
+              let s = 0;
+              if (kn && want && (kn.indexOf(want) !== -1 || want.indexOf(kn) !== -1)) {
+                s = 0.5 + 0.4 * Math.min(kn.length, want.length) / Math.max(kn.length, want.length);
+              } else {
+                const sc = score(raw, { q: choices[k] });
+                if (sc > 0.6) s = sc;
+              }
+              if (s > bs) { bs = s; best = k; }
+            });
+            if (bs >= 0.6) num = best;
+          }
+        }
         const inp = que.querySelector('input[name$="_p' + pn + '"]');
         if (num && inp) { setVal(inp, num); any = true; }
       });
