@@ -1,15 +1,16 @@
-// Background service worker: сканирует английский курс, находит тесты с попытками < 2 мин
+// Background service worker: сканирует английский курс, находит тесты с последней попыткой < 2 мин
 // и автоматически открывает их на переделку с таймером (таймер работает в content.js).
 const BASE = 'https://online.mospolytech.ru';
 const COURSE_ID = 3323;
 const MAX_SECTIONS = 14;
 const FAST_LIMIT_SEC = 120;
+const MAX_PARALLEL_TABS = 6;
 
 let scanState = { running: false, total: 0, done: 0, found: [], opened: 0, status: '', error: '' };
 let scanning = false;
 
 async function fetchText(url) {
-  const r = await fetch(url, { credentials: 'include' });
+  const r = await fetch(url, { credentials: 'include', cache: 'no-store' });
   if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + url);
   return await r.text();
 }
@@ -30,18 +31,19 @@ function stripTags(html) {
 
 function parseDurationSec(html) {
   const text = stripTags(html);
-  const m = text.match(/(?:Затраченное время|Время выполнения|Time taken)[^0-9]{0,80}([^.]{0,160})/i);
+  // В Moodle МосПолитеха поле называется «Прошло времени» (в старых версиях — «Затраченное время»).
+  const m = text.match(/(?:Прошло времени|Затраченное время|Время выполнения|Time taken)[^0-9]{0,80}([^.]{0,160})/i);
   if (!m) return null;
   const s = m[1].slice(0, 160);
   let sec = 0, found = false;
-  const re = /(\d+)\s*(дн[а-я]*|день|дней|сут[а-я]*|час[а-я]*|ч|hours?|hrs?|h|минут[а-я]*|мин[а-я]*|minutes?|mins?|min|m|секунд[а-я]*|сек[а-я]*|seconds?|secs?|sec|s)\b/gi;
+  const re = /(\d+)\s*(дн[а-я]*|день|дней|сут[а-я]*|час[а-я]*|ч\.?|hours?|hrs?|h|минут[а-я]*|мин[а-я]*|minutes?|mins?|min|m|секунд[а-я]*|сек[а-я]*|seconds?|secs?|sec|s)\b/gi;
   let mm;
   while ((mm = re.exec(s))) {
     const n = parseInt(mm[1], 10);
     const u = mm[2].toLowerCase();
     found = true;
     if (/^дн|^день|^дней|^сут|^day/.test(u)) sec += n * 86400;
-    else if (/^час|^ч$|^hour|^hr|^h$/.test(u)) sec += n * 3600;
+    else if (/^час|^ч|^hour|^hr|^h$/.test(u)) sec += n * 3600;
     else if (/^мин|^min|^m$/.test(u)) sec += n * 60;
     else sec += n;
   }
@@ -59,7 +61,7 @@ function parseAttemptIds(html) {
   const re = /\/mod\/quiz\/review\.php\?attempt=(\d+)(?:&amp;|&)cmid=(\d+)/g;
   let m;
   while ((m = re.exec(html))) ids.add(m[1]);
-  return Array.from(ids);
+  return Array.from(ids).sort(function (a, b) { return Number(a) - Number(b); });
 }
 
 async function scanQuiz(id) {
@@ -75,15 +77,14 @@ async function scanQuiz(id) {
   if (limM && attempts.length >= parseInt(limM[1], 10)) return null;
   if (!attempts.length) return null;
 
-  // проверяем последнюю (и пару предыдущих) попыток: если была выполнена меньше чем за 2 минуты
-  const check = attempts.slice(-3).reverse();
-  for (const att of check) {
-    try {
-      const rh = await fetchText(BASE + '/mod/quiz/review.php?attempt=' + att + '&cmid=' + id);
-      const sec = parseDurationSec(rh);
-      if (sec !== null && sec < FAST_LIMIT_SEC) return { id: id, attempt: att, seconds: sec };
-    } catch (e) { /* review может быть недоступен */ }
-  }
+  // Проверяем только последнюю (самую свежую) завершённую попытку:
+  // если её время меньше 2 минут — тест нужно переделать.
+  const latest = attempts[attempts.length - 1];
+  try {
+    const rh = await fetchText(BASE + '/mod/quiz/review.php?attempt=' + latest + '&cmid=' + id);
+    const sec = parseDurationSec(rh);
+    if (sec !== null && sec < FAST_LIMIT_SEC) return { id: id, attempt: latest, seconds: sec };
+  } catch (e) { /* review может быть недоступен */ }
   return null;
 }
 
@@ -94,6 +95,63 @@ function saveState() {
 async function closeTabById(tabId) {
   try { await chrome.tabs.remove(tabId); } catch (e) {}
 }
+
+// Очередь открытия вкладок: не более MAX_PARALLEL_TABS одновременно.
+async function getQueue() {
+  try {
+    const v = await chrome.storage.local.get({ mospTabQueue: [] });
+    return Array.isArray(v.mospTabQueue) ? v.mospTabQueue : [];
+  } catch (e) { return []; }
+}
+async function setQueue(q) {
+  try { await chrome.storage.local.set({ mospTabQueue: q }); } catch (e) {}
+}
+let pumping = false;
+async function pumpQueue() {
+  if (pumping) return;
+  pumping = true;
+  try {
+    let queue = await getQueue();
+    if (!queue.length) return;
+    let active = 0;
+    try { active = (await chrome.tabs.query({ url: BASE + '/mod/quiz/*' })).length; } catch (e) {}
+    // Реально работающие вкладки переделки помечаем через sessionStorage нельзя,
+    // поэтому считаем вкладки, открытые этой очередью (храним их id).
+    const v = await chrome.storage.local.get({ mospRedoTabs: [] });
+    const redoIds = Array.isArray(v.mospRedoTabs) ? v.mospRedoTabs : [];
+    const live = [];
+    for (const tid of redoIds) {
+      try { await chrome.tabs.get(tid); live.push(tid); } catch (e) {}
+    }
+    if (live.length !== redoIds.length) await chrome.storage.local.set({ mospRedoTabs: live });
+    while (live.length < MAX_PARALLEL_TABS && queue.length) {
+      const f = queue.shift();
+      try {
+        const tab = await chrome.tabs.create({
+          url: BASE + '/mod/quiz/view.php?id=' + f.id + '&mosp_redo=1',
+          active: false
+        });
+        live.push(tab.id);
+        scanState.opened++;
+        saveState();
+      } catch (e) {}
+    }
+    await setQueue(queue);
+    await chrome.storage.local.set({ mospRedoTabs: live });
+  } catch (e) {
+  } finally {
+    pumping = false;
+  }
+}
+
+chrome.tabs.onRemoved.addListener(function (tabId) {
+  chrome.storage.local.get({ mospRedoTabs: [] }, function (v) {
+    const ids = (v.mospRedoTabs || []).filter(function (x) { return x !== tabId; });
+    chrome.storage.local.set({ mospRedoTabs: ids }, function () { pumpQueue(); });
+  });
+});
+chrome.runtime.onStartup.addListener(function () { pumpQueue(); });
+chrome.runtime.onInstalled.addListener(function () { pumpQueue(); });
 
 async function scanAndRedo() {
   if (scanning) return;
@@ -127,20 +185,11 @@ async function scanAndRedo() {
       if (i % 3 === 0) saveState();
     }
 
-    scanState.status = 'Открываю найденные тесты (' + scanState.found.length + ')…';
+    scanState.status = 'Ставлю в очередь на переделку: ' + scanState.found.length + ' тестов…';
     saveState();
-
-    for (const f of scanState.found) {
-      try {
-        await chrome.tabs.create({
-          url: BASE + '/mod/quiz/view.php?id=' + f.id + '&mosp_redo=1',
-          active: false
-        });
-        scanState.opened++;
-        saveState();
-      } catch (e) {}
-    }
-    scanState.status = 'Готово: найдено ' + scanState.found.length + ', открыто ' + scanState.opened + ' тестов на переделку.';
+    await setQueue(scanState.found.map(function (f) { return { id: f.id, attempt: f.attempt, seconds: f.seconds }; }));
+    await pumpQueue();
+    scanState.status = 'Готово: найдено ' + scanState.found.length + ', запущено в работу ' + scanState.opened + ' (очередь по ' + MAX_PARALLEL_TABS + ' вкладок).';
   } catch (e) {
     scanState.error = String(e);
     scanState.status = 'Ошибка: ' + String(e);
