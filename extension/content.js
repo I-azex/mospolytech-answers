@@ -213,6 +213,28 @@
   const AUTO_KEY = 'mosp_auto';
   function isAuto() { try { return sessionStorage.getItem(AUTO_KEY) === '1'; } catch (e) { return false; } }
   function setAuto(v) { try { if (v) sessionStorage.setItem(AUTO_KEY, '1'); else sessionStorage.removeItem(AUTO_KEY); } catch (e) {} }
+  function attemptId() { try { return new URL(location.href).searchParams.get('attempt') || 'x'; } catch (e) { return 'x'; } }
+  function timerKey() { return 'mosp_timer_' + attemptId(); }
+  function getTimer() { try { return JSON.parse(sessionStorage.getItem(timerKey()) || 'null'); } catch (e) { return null; } }
+  function setTimer(deadline, delay) { try { sessionStorage.setItem(timerKey(), JSON.stringify({ deadline: deadline, delay: delay })); } catch (e) {} }
+  function clearTimer() { try { sessionStorage.removeItem(timerKey()); } catch (e) {} }
+  function clearAllAuto() { setAuto(false); clearTimer(); }
+  function randomDelayMs() { return Math.round((420 + Math.random() * 180) * 1000); } // 7–10 минут
+  function fmtLeft(ms) {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    const m = Math.floor(s / 60), r = s % 60;
+    return (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r;
+  }
+  function showCountdown(deadline) {
+    const tick = function () {
+      const fabEl = document.getElementById('mosp-ans-fab');
+      const left = deadline - Date.now();
+      if (fabEl) fabEl.textContent = left > 0 ? 'Ответы ● ' + fmtLeft(left) : 'Ответы ● авто';
+      if (left <= 0) clearInterval(iv);
+    };
+    const iv = setInterval(tick, 1000);
+    tick();
+  }
   function nextButton() {
     return document.querySelector('input[name="next"]') ||
       Array.from(document.querySelectorAll('input[type=submit],button')).find(function (b) {
@@ -249,27 +271,55 @@
             });
             if (ok) ok.click();
           }
-          setAuto(false);
+          clearAllAuto();
         }, 900);
       }, 600);
     } else {
-      setAuto(false);
+      clearAllAuto();
     }
   }
   function refresh() { /* no-op */ }
 
-  // Автопрохождение: продолжается между страницами теста через sessionStorage
+  function scheduleAuto() {
+    const path = location.pathname;
+    if (path.indexOf('attempt.php') !== -1) {
+      let t = getTimer();
+      if (!t) {
+        const delay = randomDelayMs();
+        t = { deadline: Date.now() + delay, delay: delay };
+        setTimer(t.deadline, delay);
+      }
+      const left = t.deadline - Date.now();
+      showCountdown(t.deadline);
+      if (left > 0) {
+        setTimeout(runAuto, left);
+      } else {
+        setTimeout(runAuto, 800);
+      }
+    } else if (path.indexOf('summary.php') !== -1) {
+      const t = getTimer();
+      const left = t ? t.deadline - Date.now() : 0;
+      if (left > 0) { showCountdown(t.deadline); setTimeout(runAuto, left); }
+      else { setTimeout(runAuto, 600); }
+    } else {
+      clearAllAuto();
+    }
+  }
+
+  // Автопрохождение по таймеру 7–10 минут: продолжается между страницами теста через sessionStorage
   (function initAuto() {
     const path = location.pathname;
-    if (/review\.php|view\.php/.test(path)) { setAuto(false); return; }
-    if (isAuto()) {
-      setTimeout(function () {
-        try {
-          const fabEl = document.getElementById('mosp-ans-fab');
-          if (fabEl) fabEl.textContent = 'Ответы ● авто';
-        } catch (e) {}
-        runAuto();
-      }, 800);
+    if (/review\.php|view\.php/.test(path)) { clearAllAuto(); return; }
+    if (isAuto()) { setTimeout(scheduleAuto, 500); return; }
+    if (path.indexOf('attempt.php') !== -1 && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get({ mospAutostart: false }, function (v) {
+        if (v && v.mospAutostart && !isAuto()) {
+          setAuto(true);
+          const delay = randomDelayMs();
+          setTimer(Date.now() + delay, delay);
+          scheduleAuto();
+        }
+      });
     }
   })();
 
@@ -293,7 +343,7 @@
     const isAttempt = location.pathname.indexOf('attempt.php') !== -1;
     const quiz = currentQuiz();
     let html = '<div class="mosp-head"><b>Mospolytech Answers</b>' +
-      (isAttempt ? '<button data-auto>' + (isAuto() ? 'Авто: вкл' : 'Автопрохождение') + '</button>' : '') +
+      (isAttempt ? '<button data-auto>' + (isAuto() ? 'Авто: вкл (стоп)' : 'Авто (таймер 7–10 мин)') + '</button>' : '') +
       '<button data-fillall>Заполнить всё</button><button data-close>✕</button></div>';
     if (quiz) html += '<div class="mosp-card"><div class="mosp-meta">Тест по ID: ' + escapeHtml(quiz.id) + ' · ' + escapeHtml(quiz.name) + ' · записей: ' + quiz.items.length + '</div></div>';
     else html += '<div class="mosp-card"><div class="mosp-meta">ID теста в URL не найден в базе — подбор по тексту вопроса</div></div>';
@@ -326,11 +376,14 @@
     if (close) close.addEventListener('click', function () { panel.classList.remove('open'); });
     const autoBtn = panel.querySelector('[data-auto]');
     if (autoBtn) autoBtn.addEventListener('click', function () {
-      if (isAuto()) { setAuto(false); fab.textContent = 'Ответы'; render(); return; }
+      if (isAuto()) { clearAllAuto(); fab.textContent = 'Ответы'; render(); return; }
       setAuto(true);
-      fab.textContent = 'Ответы ● авто';
+      if (location.pathname.indexOf('attempt.php') !== -1) {
+        const delay = randomDelayMs();
+        setTimer(Date.now() + delay, delay);
+      }
       render();
-      runAuto();
+      scheduleAuto();
     });
     const fillAll = panel.querySelector('[data-fillall]');
     if (fillAll) fillAll.addEventListener('click', function () {

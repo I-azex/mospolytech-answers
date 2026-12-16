@@ -3,7 +3,7 @@
   "name": "Mospolytech Answers",
   "version": "1.0.0",
   "description": "Подсказки и автозаполнение тестов Moodle МосПолитеха по встроенной базе ответов (без ИИ-модели).",
-  "permissions": ["clipboardWrite"],
+  "permissions": ["clipboardWrite", "storage"],
   "host_permissions": ["https://online.mospolytech.ru/*"],
   "content_scripts": [
     {

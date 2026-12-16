@@ -44,4 +44,15 @@
 
   input.addEventListener('input', search);
   search();
+
+  // Автозапуск таймера на страницах тестов
+  const autoCb = document.getElementById('autostart');
+  if (autoCb && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get({ mospAutostart: false }, function (v) {
+      autoCb.checked = !!(v && v.mospAutostart);
+    });
+    autoCb.addEventListener('change', function () {
+      chrome.storage.local.set({ mospAutostart: autoCb.checked });
+    });
+  }
 })();
