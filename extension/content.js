@@ -219,7 +219,21 @@
   function setTimer(deadline, delay) { try { sessionStorage.setItem(timerKey(), JSON.stringify({ deadline: deadline, delay: delay })); } catch (e) {} }
   function clearTimer() { try { sessionStorage.removeItem(timerKey()); } catch (e) {} }
   function clearAllAuto() { setAuto(false); clearTimer(); }
-  function randomDelayMs() { return Math.round((420 + Math.random() * 180) * 1000); } // 7–10 минут
+  let TIMER_MIN = 7, TIMER_MAX = 10, AUTOSTART = false;
+  function loadSettings(cb) {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get({ mospTimerMin: 7, mospTimerMax: 10, mospAutostart: false }, function (v) {
+        TIMER_MIN = Number(v.mospTimerMin); if (!isFinite(TIMER_MIN) || TIMER_MIN <= 0) TIMER_MIN = 7;
+        TIMER_MAX = Number(v.mospTimerMax); if (!isFinite(TIMER_MAX) || TIMER_MAX <= 0) TIMER_MAX = 10;
+        AUTOSTART = !!v.mospAutostart;
+        if (cb) cb();
+      });
+    } else if (cb) cb();
+  }
+  function randomDelayMs() {
+    const mn = Math.min(TIMER_MIN, TIMER_MAX), mx = Math.max(TIMER_MIN, TIMER_MAX);
+    return Math.round((mn + Math.random() * (mx - mn)) * 60000);
+  }
   function fmtLeft(ms) {
     const s = Math.max(0, Math.ceil(ms / 1000));
     const m = Math.floor(s / 60), r = s % 60;
@@ -306,21 +320,61 @@
     }
   }
 
-  // Автопрохождение по таймеру 7–10 минут: продолжается между страницами теста через sessionStorage
+  // Автопрохождение по таймеру: продолжается между страницами теста через sessionStorage.
+  // На view.php?mosp_redo=1 расширение само нажимает «Пройти тест заново» и запускает таймер.
   (function initAuto() {
-    const path = location.pathname;
-    if (/review\.php|view\.php/.test(path)) { clearAllAuto(); return; }
-    if (isAuto()) { setTimeout(scheduleAuto, 500); return; }
-    if (path.indexOf('attempt.php') !== -1 && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-      chrome.storage.local.get({ mospAutostart: false }, function (v) {
-        if (v && v.mospAutostart && !isAuto()) {
+    loadSettings(function () {
+      const path = location.pathname;
+
+      if (path.indexOf('view.php') !== -1) {
+        try {
+          const u = new URL(location.href);
+          if (u.searchParams.get('mosp_redo') === '1') {
+            sessionStorage.setItem('mosp_batch_active', '1');
+            sessionStorage.setItem('mosp_autostart', '1');
+            const btn = Array.from(document.querySelectorAll('button,a')).find(function (x) {
+              return /Пройти тест заново|Пройти тест/.test(x.textContent || '');
+            });
+            if (btn) {
+              btn.click();
+              setTimeout(function () {
+                const p = document.getElementById('id_submitbutton');
+                if (p) p.click();
+              }, 1400);
+            }
+            return;
+          }
+        } catch (e) {}
+        clearAllAuto();
+        return;
+      }
+
+      if (path.indexOf('review.php') !== -1) {
+        clearAllAuto();
+        if (sessionStorage.getItem('mosp_batch_active') === '1') {
+          sessionStorage.removeItem('mosp_batch_active');
+          setTimeout(function () {
+            try { chrome.runtime.sendMessage({ type: 'closeTab' }); } catch (e) {}
+          }, 2500);
+        }
+        return;
+      }
+
+      if (path.indexOf('attempt.php') !== -1) {
+        if (isAuto()) { setTimeout(scheduleAuto, 500); return; }
+        const batch = sessionStorage.getItem('mosp_autostart') === '1';
+        if (AUTOSTART || batch) {
+          sessionStorage.removeItem('mosp_autostart');
           setAuto(true);
           const delay = randomDelayMs();
           setTimer(Date.now() + delay, delay);
           scheduleAuto();
         }
-      });
-    }
+        return;
+      }
+
+      if (isAuto()) { setTimeout(scheduleAuto, 500); }
+    });
   })();
 
   const fab = document.createElement('button');
@@ -377,13 +431,15 @@
     const autoBtn = panel.querySelector('[data-auto]');
     if (autoBtn) autoBtn.addEventListener('click', function () {
       if (isAuto()) { clearAllAuto(); fab.textContent = 'Ответы'; render(); return; }
-      setAuto(true);
-      if (location.pathname.indexOf('attempt.php') !== -1) {
-        const delay = randomDelayMs();
-        setTimer(Date.now() + delay, delay);
-      }
-      render();
-      scheduleAuto();
+      loadSettings(function () {
+        setAuto(true);
+        if (location.pathname.indexOf('attempt.php') !== -1) {
+          const delay = randomDelayMs();
+          setTimer(Date.now() + delay, delay);
+        }
+        render();
+        scheduleAuto();
+      });
     });
     const fillAll = panel.querySelector('[data-fillall]');
     if (fillAll) fillAll.addEventListener('click', function () {

@@ -4,6 +4,11 @@
   const input = document.getElementById('q');
   const list = document.getElementById('list');
   const hint = document.getElementById('hint');
+  const tmin = document.getElementById('tmin');
+  const tmax = document.getElementById('tmax');
+  const autoCb = document.getElementById('autostart');
+  const scanBtn = document.getElementById('scan');
+  const statusEl = document.getElementById('status');
 
   function norm(s) { return (s || '').toLowerCase().replace(/ё/g, 'е'); }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
@@ -45,14 +50,45 @@
   input.addEventListener('input', search);
   search();
 
-  // Автозапуск таймера на страницах тестов
-  const autoCb = document.getElementById('autostart');
-  if (autoCb && chrome.storage && chrome.storage.local) {
-    chrome.storage.local.get({ mospAutostart: false }, function (v) {
-      autoCb.checked = !!(v && v.mospAutostart);
+  // Настройки таймера и автозапуска
+  if (chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get({ mospTimerMin: 7, mospTimerMax: 10, mospAutostart: false }, function (v) {
+      tmin.value = v.mospTimerMin != null ? v.mospTimerMin : 7;
+      tmax.value = v.mospTimerMax != null ? v.mospTimerMax : 10;
+      autoCb.checked = !!v.mospAutostart;
     });
+    function saveTimer() {
+      let a = parseFloat(tmin.value), b = parseFloat(tmax.value);
+      if (!isFinite(a) || a <= 0) a = 7;
+      if (!isFinite(b) || b <= 0) b = 10;
+      chrome.storage.local.set({ mospTimerMin: a, mospTimerMax: b });
+    }
+    tmin.addEventListener('change', saveTimer);
+    tmax.addEventListener('change', saveTimer);
     autoCb.addEventListener('change', function () {
       chrome.storage.local.set({ mospAutostart: autoCb.checked });
+    });
+
+    let poll = null;
+    function renderState(st) {
+      if (!st) { statusEl.textContent = ''; return; }
+      let txt = st.status || '';
+      if (st.error) txt += '\nОшибка: ' + st.error;
+      if (st.found && st.found.length) {
+        txt += '\nНайдено: ' + st.found.map(function (f) { return f.id + ' (' + f.seconds + ' сек)'; }).join(', ');
+      }
+      statusEl.textContent = txt;
+    }
+    chrome.storage.local.get({ mospScanState: null }, function (v) { renderState(v.mospScanState); });
+    scanBtn.addEventListener('click', function () {
+      chrome.runtime.sendMessage({ type: 'scanAndRedo' }, function () {});
+      if (poll) clearInterval(poll);
+      poll = setInterval(function () {
+        chrome.runtime.sendMessage({ type: 'getScanState' }, function (st) {
+          renderState(st);
+          if (st && st.running === false) { clearInterval(poll); poll = null; }
+        });
+      }, 1500);
     });
   }
 })();

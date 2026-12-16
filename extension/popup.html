@@ -4,26 +4,38 @@
 <meta charset="utf-8">
 <title>Mospolytech Answers</title>
 <style>
-  body { margin: 0; width: 420px; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #111; }
+  body { margin: 0; width: 440px; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #111; }
   header { padding: 10px 12px; background: #1f6feb; color: #fff; font-weight: 600; }
   .wrap { padding: 10px 12px; }
-  input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d0d7de; border-radius: 8px; font: inherit; }
-  .hint { color: #57606a; font-size: 12px; margin: 8px 0; }
+  input[type=search] { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d0d7de; border-radius: 8px; font: inherit; }
+  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0; font-size: 12px; }
+  .row input[type=number] { width: 64px; padding: 4px 6px; border: 1px solid #d0d7de; border-radius: 6px; font: inherit; }
+  .row label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .row input[type=checkbox] { width: auto; }
+  button.scan { width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: #1f6feb; color: #fff; font: 600 13px/1.2 inherit; cursor: pointer; }
+  .hint { color: #57606a; font-size: 12px; margin: 8px 0; white-space: pre-wrap; }
   .card { border: 1px solid #eaeef2; border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
   .quiz { color: #8c959f; font-size: 11px; }
   .q { color: #57606a; margin: 4px 0 2px; }
   .a { font-weight: 600; white-space: pre-wrap; word-break: break-word; }
   button.copy { margin-top: 4px; border: 1px solid #1f6feb; color: #1f6feb; background: #fff; border-radius: 6px; padding: 2px 8px; cursor: pointer; font: inherit; }
+  hr { border: 0; border-top: 1px solid #eaeef2; margin: 10px 0; }
 </style>
 </head>
 <body>
 <header>Mospolytech Answers — база ответов</header>
 <div class="wrap">
-  <input id="q" type="search" placeholder="Поиск по вопросу, ответу или названию теста…" autofocus>
-  <label style="display:flex;gap:8px;align-items:center;margin:8px 0;font-size:12px;cursor:pointer">
-    <input type="checkbox" id="autostart" style="width:auto">
-    Автозапуск таймера 7–10 мин на страницах тестов
-  </label>
+  <div class="row">
+    Таймер: от <input type="number" id="tmin" min="0.5" step="0.5" value="7"> до
+    <input type="number" id="tmax" min="0.5" step="0.5" value="10"> мин
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="autostart"> Автозапуск таймера на страницах попыток</label>
+  </div>
+  <button class="scan" id="scan">Найти тесты &lt; 2 мин и переделать</button>
+  <div class="hint" id="status"></div>
+  <hr>
+  <input id="q" type="search" placeholder="Поиск по вопросу, ответу или названию теста…">
   <div class="hint" id="hint"></div>
   <div id="list"></div>
 </div>
